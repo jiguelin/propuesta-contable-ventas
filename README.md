@@ -25,6 +25,10 @@ XML / ZIP ─▶ lector UBL (corrige codificación) ─▶ ¿es de la empresa y 
 4. **③ Tipo de cambio** (una vez al mes, sirve para todas las empresas): subir el PDF de SUNAT.
 5. **④ Ventas del mes**: elegir el mes, subir los XML (sueltos o ZIP, también comunicaciones de baja y
    resúmenes diarios) y/o el **Excel de ventas del mes** → **GENERAR PROPUESTA** → revisar, corregir y **descargar**.
+   Antes de los botones de descarga, el recuadro **Resumen de control** muestra lo que va al Excel: comprobantes
+   por tipo (con las NC/ND y su referencia), contado/crédito, soles/dólares (US$ y TC), cuentas AD y AB, totales y
+   estados, con alertas en amarillo. Se recalcula con cada cambio; **Copiar resumen** lo deja en texto plano. El
+   reporte de texto usa el mismo resumen (`motor/resumen.py`).
 
 ## Reglas principales
 
@@ -115,6 +119,7 @@ motor/
   proceso.py                 ← orquesta un lote (sin base de datos) y aplica ediciones
   edicion.py                 ← cambios hechos en la tabla de la pantalla
   excel_ventas.py            ← Excel A–AR, Excel de revisión y reporte
+  resumen.py                 ← resumen de control (recuadro, botón Copiar resumen y reporte)
   db.py                      ← base propia (Postgres o SQLite)
   servicio_ventas.py         ← une base de datos y motor
   ia.py                      ← Claude, opcional, solo entre cuentas del plan

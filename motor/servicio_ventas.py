@@ -200,7 +200,7 @@ class Servicio:
         return {
             f'NEWCONTASIS_VENTAS_{base}.xlsx': generar_importacion(lote.filas, ctx.cfg),
             f'REVISION_VENTAS_{base}.xlsx': generar_revision(lote, ctx.cfg, ctx.plan),
-            f'REPORTE_VENTAS_{base}.txt': generar_reporte(lote, ctx.cfg).encode('utf-8'),
+            f'REPORTE_VENTAS_{base}.txt': generar_reporte(lote, ctx.cfg, ctx.plan).encode('utf-8'),
         }
 
     def registrar_descarga(self, lote: Lote, ctx: Contexto, usuario: str = '') -> int:

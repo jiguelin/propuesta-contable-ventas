@@ -183,24 +183,13 @@ def generar_revision(lote, cfg: ConfigEmpresa, plan=None) -> bytes:
     return buf.getvalue()
 
 
-def generar_reporte(lote, cfg: ConfigEmpresa) -> str:
+def generar_reporte(lote, cfg: ConfigEmpresa, plan=None) -> str:
+    from .resumen import resumen_control          # aquí para evitar la importación circular
     exp = lote.exportables
-    tot = {mon: {k: Decimal(0) for k in ('J', 'N', 'P')} for mon in ('S', 'D')}
-    for f in exp:
-        m = importes(f, cfg)
-        mon = 'D' if (f.moneda == 'D' and not cfg.usd_en_soles) else 'S'
-        for k in tot[mon]:
-            tot[mon][k] += m[k]
+    resumen = resumen_control(lote, cfg, plan)     # la misma función del recuadro "Resumen de control"
     lin = [f'REPORTE DE VENTAS — {cfg.nombre} (RUC {cfg.ruc}) — periodo {lote.periodo}',
            f'Generado: {datetime.now():%d/%m/%Y %H:%M}', '',
-           f'Filas para importar: {len(exp)}',
-           f'  Soles:   base {tot["S"]["J"]:,.2f}   IGV {tot["S"]["N"]:,.2f}   total {tot["S"]["P"]:,.2f}',
-           f'  Dólares: base {tot["D"]["J"]:,.2f}   IGV {tot["D"]["N"]:,.2f}   total {tot["D"]["P"]:,.2f}',
-           f'Contado: {sum(1 for f in exp if f.c is not None and f.condicion == "CON")}   '
-           f'Crédito: {sum(1 for f in exp if f.c is not None and f.condicion == "CRE")}',
-           f'Por revisar: {len(lote.por_estado("revisar"))}   Excluidos: {len(lote.por_estado("excluido"))}   '
-           f'Anulados: {len(lote.por_estado("anulado"))}   Huecos propuestos como anulados: {len(lote.por_estado("hueco_anulado"))}   '
-           f'XML faltantes: {len(lote.por_estado("faltante"))}', '']
+           'RESUMEN DE CONTROL'] + [f'  {x}' for x in resumen.lineas()[1:]] + ['']
     if lote.bloqueos:
         lin += ['BLOQUEOS (no se puede importar):'] + [f'  - {b}' for b in lote.bloqueos] + ['']
     if cfg.modo_contado == 'directo' and any(f.condicion == 'CON' for f in exp):

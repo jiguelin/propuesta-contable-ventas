@@ -51,3 +51,5 @@ def test_pantalla_con_propuesta_xml_excel_y_nc(app_con_empresa):
     at.run()
     assert not at.exception, at.exception
     assert any('se completan desde el Excel' in a.value for a in at.info)
+    assert any('Resumen de control' in m.value for m in at.markdown)              # recuadro antes de las descargas
+    assert any('nota de crédito' in w.value for w in at.warning)                   # alerta en amarillo

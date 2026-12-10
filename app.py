@@ -9,11 +9,14 @@ Toda la lógica vive en `motor/`; este archivo solo dibuja la pantalla.
 from __future__ import annotations
 
 import hmac
+import html
+import json
 import os
 from datetime import date
 
 import pandas as pd
 import streamlit as st
+import streamlit.components.v1 as components
 
 from motor import __version__
 from motor.clasificador_ventas import ConfigEmpresa, actividad_desde_rubro
@@ -22,6 +25,7 @@ from motor.db import url_local
 from motor.edicion import aplicar_ediciones, ref_de
 from motor.filtros import filtrar
 from motor.proceso import aplicar_cambio
+from motor.resumen import ResumenControl, resumen_control
 from motor.servicio_ventas import Servicio
 
 st.set_page_config(page_title='Propuesta Contable de Ventas', page_icon='🧾', layout='wide')
@@ -169,6 +173,95 @@ if not ss.ruc:
     st.stop()
 
 cfg: ConfigEmpresa = S.config(ss.ruc)
+# ============================================================== resumen de control
+def _soles(x) -> str:
+    return f'S/\u00a0{x:,.2f}'          # espacio que no se parte: el monto nunca queda en dos líneas
+
+
+def _md_tabla(cab: list[str], filas: list[list], derecha: tuple[int, ...] = ()) -> str:
+    """Tabla en markdown: se ajusta al ancho y nunca corta los números con '…'."""
+    esc = lambda v: str(v).replace('|', '/')
+    lin = ['| ' + ' | '.join(cab) + ' |', '|' + '|'.join('---:' if i in derecha else '---' for i in range(len(cab))) + '|']
+    lin += ['| ' + ' | '.join(esc(v) for v in f) + ' |' for f in filas]
+    return '\n'.join(lin)
+
+
+def _boton_copiar(texto: str):
+    """Botón que copia el resumen al portapapeles (texto plano). Si el navegador no lo permite, avisa: el
+    mismo texto está debajo, en "Ver el resumen como texto", con su propio botón de copiar."""
+    datos = json.dumps(texto).replace('</', '<\\/')
+    components.html(f"""
+<button id="copiar" style="width:100%;padding:.45rem .75rem;border-radius:.5rem;border:1px solid rgba(49,51,63,.25);
+  background:#fff;color:#31333f;font:500 0.95rem 'Source Sans Pro',sans-serif;cursor:pointer">📋 Copiar resumen</button>
+<script>
+const txt = {datos};
+const b = document.getElementById('copiar');
+b.onclick = async () => {{
+  let ok = false;
+  try {{ await navigator.clipboard.writeText(txt); ok = true; }} catch (e) {{
+    const ta = document.createElement('textarea'); ta.value = txt; document.body.appendChild(ta); ta.select();
+    try {{ ok = document.execCommand('copy'); }} catch (e2) {{}}
+    ta.remove();
+  }}
+  b.textContent = ok ? '✅ Resumen copiado' : '⚠️ No se pudo copiar: use "Ver el resumen como texto"';
+  setTimeout(() => {{ b.textContent = '📋 Copiar resumen'; }}, 2500);
+}};
+</script>""", height=46)
+
+
+def mostrar_resumen(r: ResumenControl):
+    """Recuadro "Resumen de control": lo que va al Excel para NewContaSis, de un vistazo."""
+    with st.container(border=True):
+        h1, h2 = st.columns([4, 1.4])
+        h1.markdown('#### 📋 Resumen de control')
+        h1.caption('Filas en estado "ok" con sus cuentas actuales. Importes en soles; los comprobantes en dólares, '
+                   'convertidos con su tipo de cambio, como van al Excel. Condición, moneda y totales son netos: '
+                   'las notas de crédito restan.')
+        with h2:
+            _boton_copiar(r.texto())
+        if r.alertas:
+            st.warning('\n'.join(f'- {a}' for a in r.alertas), icon='⚠️')
+        c1, c2, c3 = st.columns(3)
+        with c1:
+            st.markdown('**Comprobantes por tipo**')
+            st.markdown(_md_tabla(['Tipo', 'Cant.', 'Importe'],
+                                  [[f"{t['nombre']} ({t['tipo']})".replace(' ', '\u00a0'), t['n'], _soles(t['soles'])]
+                                   for t in r.tipos], (1, 2)))
+            if r.notas:
+                st.markdown('**Notas de crédito y débito**')
+                st.markdown(_md_tabla(['Nota', 'Modifica a', 'Importe'],
+                                      [[x['id'], x['ref'] or '— sin referencia', _soles(x['soles'])] for x in r.notas], (2,)))
+        with c2:
+            st.markdown('**Condición**')
+            st.markdown(_md_tabla(['Condición', 'Cant.', 'Importe'],
+                                  [['Contado (CON)', r.condicion['CON']['n'], _soles(r.condicion['CON']['soles'])],
+                                   ['Crédito (CRE)', r.condicion['CRE']['n'], _soles(r.condicion['CRE']['soles'])]], (1, 2)))
+        with c3:
+            st.markdown('**Moneda**')
+            d = r.moneda['D']
+            filas_m = [['Soles', r.moneda['S']['n'], _soles(r.moneda['S']['soles'])],
+                       ['Dólares', d['n'], (f"US$\u00a0{d['usd']:,.2f} = {_soles(d['soles'])}" if d['n'] else _soles(d['soles']))]]
+            st.markdown(_md_tabla(['Moneda', 'Cant.', 'Importe'], filas_m, (1, 2)))
+            if d['n']:
+                st.caption(f'Tipo de cambio usado: {r.texto_tc().removeprefix("TC ")}')
+        a1, a2 = st.columns(2)
+        with a1:
+            st.markdown('**Cuenta del debe (AD)**')
+            st.markdown(_md_tabla(['Cuenta', 'Descripción', 'Filas'], [[c, desc, n] for c, desc, n in r.cuentas_ad] or [['—', '', 0]], (2,)))
+        with a2:
+            st.markdown('**Cuenta de ventas (AB)**')
+            st.markdown(_md_tabla(['Cuenta', 'Descripción', 'Filas'], [[c, desc, n] for c, desc, n in r.cuentas_ab] or [['—', '', 0]], (2,)))
+        tot = [('Base imponible', r.base), ('IGV', r.igv)] + ([('Exportación, exonerada, inafecta y otros', r.otros)] if r.otros else []) \
+            + [('Total', r.total)]
+        st.markdown('<div style="display:flex;flex-wrap:wrap;gap:.6rem 2.8rem;margin:.4rem 0 .2rem">' + ''.join(
+            f'<div><div style="font-size:.85rem;opacity:.7">{html.escape(nombre)}</div>'
+            f'<div style="font-size:1.55rem;font-weight:600;white-space:nowrap">S/ {valor:,.2f}</div></div>'
+            for nombre, valor in tot) + '</div>', unsafe_allow_html=True)
+        st.markdown(r.texto_estados())
+        with st.expander('Ver el resumen como texto'):
+            st.code(r.texto(), language=None)
+
+
 t_emp, t_plan, t_tc, t_ventas = st.tabs(['① Empresa', '② Plan y conceptos', '③ Tipo de cambio', '④ Ventas del mes'])
 
 # ============================================================================= ① EMPRESA
@@ -632,8 +725,11 @@ with t_ventas:
         if lote.entidades_nuevas:
             st.dataframe(pd.DataFrame(lote.entidades_nuevas), hide_index=True, use_container_width=True)
 
-    # ----- descarga
+    # ----- resumen de control (se recalcula en cada cambio: toda edición vuelve a dibujar la pantalla)
     st.divider()
+    mostrar_resumen(resumen_control(lote, ctx.cfg, ctx.plan))
+
+    # ----- descarga
     if ctx.cfg.modo_contado == 'directo' and any(f.condicion == 'CON' and f.c is not None for f in exp):
         st.warning('Hay ventas al contado con la caja en AD. Al importar en NewContaSis marque **"Generar solo – Asientos de Venta"** '
                    'para que no se genere un segundo asiento de cobro.', icon='⚠️')
