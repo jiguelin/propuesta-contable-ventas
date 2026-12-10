@@ -53,3 +53,22 @@ def test_pantalla_con_propuesta_xml_excel_y_nc(app_con_empresa):
     assert any('se completan desde el Excel' in a.value for a in at.info)
     assert any('Resumen de control' in m.value for m in at.markdown)              # recuadro antes de las descargas
     assert any('nota de crédito' in w.value for w in at.warning)                   # alerta en amarillo
+
+
+def test_recuadro_muestra_revisar_en_gris(app_con_empresa):
+    """La tabla del recuadro muestra "0 (+1 en Revisar)" para la NC y la venta en dólares que están en Revisar."""
+    from motor import __version__
+    at, s = app_con_empresa
+    arch = [('f.xml', comprobante('F001-1', fecha='2026-09-03')),
+            ('nc.xml', comprobante('FC01-1', fecha='2026-09-05', tipo='07')),               # sin referencia → Revisar
+            ('usd.xml', comprobante('F001-2', fecha='2026-09-04', moneda='USD'))]
+    lote, ctx = s.procesar(ESTUDIO, '2026-09', arch, usar_ia=False)
+    next(f for f in lote.filas if f.id == 'F001-2').estado = 'revisar'
+    lote.version = __version__
+    at.session_state['lote'], at.session_state['ctx'] = lote, ctx
+    at.run()
+    assert not at.exception, at.exception
+    tablas = '\n'.join(m.value for m in at.markdown)
+    assert '| Notas\u00a0de\u00a0crédito\u00a0(07) | 0 <span style="color:#808495;white-space:nowrap">(+1 en Revisar)</span> |' in tablas
+    assert '| Dólares | 0 <span style="color:#808495;white-space:nowrap">(+1 en Revisar)</span> |' in tablas
+    assert '| Boletas\u00a0(03) | 0 | S/\u00a00.00 |' in tablas                           # sin Revisar: nada extra

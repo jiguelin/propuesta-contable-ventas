@@ -92,3 +92,42 @@ def test_revisar_y_anulados_en_estados_y_alertas(correr):
     assert e['revisar'] == 1 and e['anulados'] >= 1 and e['excluidos'] == 1
     assert e['para_importar'] == e['comprobantes'] + e['anulados_exportados']
     assert any('en Revisar' in a for a in r.alertas)
+
+
+def test_nc_y_dolares_en_revisar_se_indican_sin_sumar(correr):
+    """Una NC (sin documento modificado) y una venta en dólares en Revisar: las cantidades dicen
+    "0 (+1 en Revisar)" y los importes y totales son los mismos que sin esas dos filas."""
+    from motor.resumen import cantidad
+    solo = [('f1.xml', comprobante('F001-1', items=((ITEM, 100.0, 'ZZ'),))),                       # S/ 118 contado
+            ('f3.xml', comprobante('F001-3', forma_pago='Credito', items=((ITEM, 500.0, 'ZZ'),)))]  # S/ 590 crédito
+    base_lote, ctx = correr(ESTUDIO, 'servicios', solo)
+    base = resumen_control(base_lote, ctx.cfg, ctx.plan)
+
+    arch = solo + [('nc.xml', comprobante('FC01-1', fecha='2026-09-12', tipo='07', items=((ITEM, 20.0, 'ZZ'),))),
+                   ('usd.xml', comprobante('F001-2', moneda='USD', items=((ITEM, 1000.0, 'ZZ'),)))]
+    lote, ctx = correr(ESTUDIO, 'servicios', arch)
+    nc = next(f for f in lote.filas if f.id == 'FC01-1')
+    assert nc.estado == 'revisar' and nc.motivo == 'Nota sin documento modificado'
+    usd = next(f for f in lote.filas if f.id == 'F001-2')
+    usd.estado, usd.motivo = 'revisar', 'prueba: confirmar el tipo de cambio'
+    r = resumen_control(lote, ctx.cfg, ctx.plan)
+
+    tipos = {t['tipo']: t for t in r.tipos}
+    assert cantidad(tipos['07']) == '0 (+1 en Revisar)' and tipos['07']['soles'] == 0
+    assert cantidad(tipos['01']) == '2 (+1 en Revisar)'                     # la factura en dólares
+    assert cantidad(tipos['03']) == '0' and cantidad(tipos['08']) == '0'     # sin Revisar: nada extra
+    assert cantidad(r.moneda['D']) == '0 (+1 en Revisar)' and r.moneda['D']['usd'] == 0
+    assert cantidad(r.moneda['S']) == '2 (+1 en Revisar)'                    # la NC en soles
+    assert cantidad(r.condicion['CON']) == '1 (+1 en Revisar)'               # la venta en dólares, al contado
+    assert cantidad(r.condicion['CRE']) == '1 (+1 en Revisar)'               # la NC
+    # los importes y totales no cambian: solo cuentan las filas ok
+    assert (r.base, r.igv, r.total) == (base.base, base.igv, base.total) == (Decimal('600.00'), Decimal('108.00'), Decimal('708.00'))
+    assert [(t['tipo'], t['soles']) for t in r.tipos] == [(t['tipo'], t['soles']) for t in base.tipos]
+    assert r.condicion['CON']['soles'] == base.condicion['CON']['soles'] == Decimal('118.00')
+    # el mismo texto en "Copiar resumen" y en el reporte
+    lineas = r.lineas()
+    assert 'Notas de crédito (07): 0 (+1 en Revisar) · S/ 0.00' in lineas
+    assert 'Dólares: 0 (+1 en Revisar)' in lineas
+    assert 'Contado: 1 (+1 en Revisar) · S/ 118.00' in lineas
+    reporte = generar_reporte(lote, ctx.cfg, ctx.plan)
+    assert '  Notas de crédito (07): 0 (+1 en Revisar) · S/ 0.00' in reporte and '  Dólares: 0 (+1 en Revisar)' in reporte

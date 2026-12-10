@@ -25,7 +25,7 @@ from motor.db import url_local
 from motor.edicion import aplicar_ediciones, ref_de
 from motor.filtros import filtrar
 from motor.proceso import aplicar_cambio
-from motor.resumen import ResumenControl, resumen_control
+from motor.resumen import ResumenControl, nota_revisar, resumen_control
 from motor.servicio_ventas import Servicio
 
 st.set_page_config(page_title='Propuesta Contable de Ventas', page_icon='🧾', layout='wide')
@@ -178,6 +178,12 @@ def _soles(x) -> str:
     return f'S/\u00a0{x:,.2f}'          # espacio que no se parte: el monto nunca queda en dos líneas
 
 
+def _cant(d: dict) -> str:
+    """Cantidad con la nota de Revisar en gris al lado (la misma nota que el texto y el reporte)."""
+    nota = nota_revisar(d)
+    return f"{d['n']}" + (f' <span style="color:#808495;white-space:nowrap">{nota}</span>' if nota else '')
+
+
 def _md_tabla(cab: list[str], filas: list[list], derecha: tuple[int, ...] = ()) -> str:
     """Tabla en markdown: se ajusta al ancho y nunca corta los números con '…'."""
     esc = lambda v: str(v).replace('|', '/')
@@ -221,12 +227,12 @@ def mostrar_resumen(r: ResumenControl):
             _boton_copiar(r.texto())
         if r.alertas:
             st.warning('\n'.join(f'- {a}' for a in r.alertas), icon='⚠️')
-        c1, c2, c3 = st.columns(3)
+        c1, c2 = st.columns(2)          # dos columnas: con la nota "(+N en Revisar)" tres no alcanzan
         with c1:
             st.markdown('**Comprobantes por tipo**')
             st.markdown(_md_tabla(['Tipo', 'Cant.', 'Importe'],
-                                  [[f"{t['nombre']} ({t['tipo']})".replace(' ', '\u00a0'), t['n'], _soles(t['soles'])]
-                                   for t in r.tipos], (1, 2)))
+                                  [[f"{t['nombre']} ({t['tipo']})".replace(' ', '\u00a0'), _cant(t), _soles(t['soles'])]
+                                   for t in r.tipos], (1, 2)), unsafe_allow_html=True)
             if r.notas:
                 st.markdown('**Notas de crédito y débito**')
                 st.markdown(_md_tabla(['Nota', 'Modifica a', 'Importe'],
@@ -234,14 +240,14 @@ def mostrar_resumen(r: ResumenControl):
         with c2:
             st.markdown('**Condición**')
             st.markdown(_md_tabla(['Condición', 'Cant.', 'Importe'],
-                                  [['Contado (CON)', r.condicion['CON']['n'], _soles(r.condicion['CON']['soles'])],
-                                   ['Crédito (CRE)', r.condicion['CRE']['n'], _soles(r.condicion['CRE']['soles'])]], (1, 2)))
-        with c3:
+                                  [['Contado (CON)', _cant(r.condicion['CON']), _soles(r.condicion['CON']['soles'])],
+                                   ['Crédito (CRE)', _cant(r.condicion['CRE']), _soles(r.condicion['CRE']['soles'])]], (1, 2)),
+                        unsafe_allow_html=True)
             st.markdown('**Moneda**')
             d = r.moneda['D']
-            filas_m = [['Soles', r.moneda['S']['n'], _soles(r.moneda['S']['soles'])],
-                       ['Dólares', d['n'], (f"US$\u00a0{d['usd']:,.2f} = {_soles(d['soles'])}" if d['n'] else _soles(d['soles']))]]
-            st.markdown(_md_tabla(['Moneda', 'Cant.', 'Importe'], filas_m, (1, 2)))
+            filas_m = [['Soles', _cant(r.moneda['S']), _soles(r.moneda['S']['soles'])],
+                       ['Dólares', _cant(d), (f"US$\u00a0{d['usd']:,.2f} = {_soles(d['soles'])}" if d['n'] else _soles(d['soles']))]]
+            st.markdown(_md_tabla(['Moneda', 'Cant.', 'Importe'], filas_m, (1, 2)), unsafe_allow_html=True)
             if d['n']:
                 st.caption(f'Tipo de cambio usado: {r.texto_tc().removeprefix("TC ")}')
         a1, a2 = st.columns(2)

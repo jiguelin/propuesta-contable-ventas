@@ -27,7 +27,8 @@ XML / ZIP ─▶ lector UBL (corrige codificación) ─▶ ¿es de la empresa y 
    resúmenes diarios) y/o el **Excel de ventas del mes** → **GENERAR PROPUESTA** → revisar, corregir y **descargar**.
    Antes de los botones de descarga, el recuadro **Resumen de control** muestra lo que va al Excel: comprobantes
    por tipo (con las NC/ND y su referencia), contado/crédito, soles/dólares (US$ y TC), cuentas AD y AB, totales y
-   estados, con alertas en amarillo. Se recalcula con cada cambio; **Copiar resumen** lo deja en texto plano. El
+   estados, con alertas en amarillo. Los importes y totales cuentan solo lo que va al Excel; si hay comprobantes
+   en Revisar de un tipo, condición o moneda, la cantidad lo indica en gris: "0 (+1 en Revisar)". Se recalcula con cada cambio; **Copiar resumen** lo deja en texto plano. El
    reporte de texto usa el mismo resumen (`motor/resumen.py`).
 
 ## Reglas principales

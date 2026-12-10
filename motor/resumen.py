@@ -10,6 +10,9 @@ sus valores actuales (después de cualquier cambio en bloque o edición manual).
 `excel_ventas.importes`, la misma función que llena las columnas I–P del Excel para NewContaSis: en soles,
 con los comprobantes en dólares convertidos con su tipo de cambio.
 
+Las filas en Revisar no suman en ningún importe ni total (no van al Excel), pero en las cantidades por
+tipo, condición y moneda se indica cuántas hay en Revisar de esa categoría: "0 (+1 en Revisar)".
+
 En el Excel las notas de crédito van en positivo (el tipo 07 indica que restan). En el resumen, el importe
 de cada tipo se muestra en positivo y los totales, la condición y la moneda son netos: las NC restan.
 """
@@ -34,6 +37,16 @@ def _m(x: Decimal) -> str:
 
 def _n(n: int, singular: str, plural: str) -> str:
     return f'{n} {singular if n == 1 else plural}'
+
+
+def nota_revisar(d: dict) -> str:
+    """'(+1 en Revisar)' si hay filas en Revisar de esa categoría; '' si no hay ninguna."""
+    return f"(+{d['rev']} en Revisar)" if d.get('rev') else ''
+
+
+def cantidad(d: dict) -> str:
+    """Cantidad de filas ok con la nota de Revisar al lado: '0 (+1 en Revisar)' o solo '12'."""
+    return ' '.join(x for x in (str(d['n']), nota_revisar(d)) if x)
 
 
 @dataclass
@@ -79,17 +92,17 @@ class ResumenControl:
         quien = ' '.join(x for x in (self.empresa, f'(RUC {self.ruc})' if self.ruc else '') if x)
         lin = [' — '.join(x for x in ('Resumen de control', quien, f'periodo {self.periodo}') if x)]
         for t in self.tipos:
-            linea = f"{t['nombre']} ({t['tipo']}): {t['n']} · S/ {_m(t['soles'])}"
+            linea = f"{t['nombre']} ({t['tipo']}): {cantidad(t)} · S/ {_m(t['soles'])}"
             notas = [x for x in self.notas if x['tipo'] == t['tipo']]
             if notas:
                 linea += ' · ' + ', '.join(f"{x['id']} ({'ref. ' + x['ref'] if x['ref'] else 'sin documento modificado'})" for x in notas)
             lin.append(linea)
         for k, nombre in (('CON', 'Contado'), ('CRE', 'Crédito')):
             d = self.condicion[k]
-            lin.append(f"{nombre}: {d['n']} · S/ {_m(d['soles'])}")
+            lin.append(f"{nombre}: {cantidad(d)} · S/ {_m(d['soles'])}")
         s, d = self.moneda['S'], self.moneda['D']
-        lin.append(f"Soles: {s['n']} · S/ {_m(s['soles'])}")
-        lin.append(f"Dólares: {d['n']}" + (f" · US$ {_m(d['usd'])} · {self.texto_tc()} · S/ {_m(d['soles'])}" if d['n'] else ''))
+        lin.append(f"Soles: {cantidad(s)} · S/ {_m(s['soles'])}")
+        lin.append(f"Dólares: {cantidad(d)}" + (f" · US$ {_m(d['usd'])} · {self.texto_tc()} · S/ {_m(d['soles'])}" if d['n'] else ''))
         lin.append('Cuenta del debe (AD): ' + ('; '.join(f'{c} {desc}'.strip() + f': {n}' for c, desc, n in self.cuentas_ad) or '—'))
         lin.append('Cuenta de ventas (AB): ' + ('; '.join(f'{c} {desc}'.strip() + f': {n}' for c, desc, n in self.cuentas_ab) or '—'))
         lin.append(f'Base imponible: S/ {_m(self.base)}')
@@ -115,9 +128,9 @@ def resumen_control(lote, cfg: ConfigEmpresa, plan=None) -> ResumenControl:
     ok = [f for f in lote.filas if f.estado == 'ok' and f.c is not None]
     r = ResumenControl(empresa=cfg.nombre, ruc=cfg.ruc, periodo=lote.periodo)
 
-    por_tipo = {t: {'tipo': t, 'nombre': nombre, 'n': 0, 'soles': CERO} for t, nombre in TIPOS}
-    r.condicion = {'CON': {'n': 0, 'soles': CERO}, 'CRE': {'n': 0, 'soles': CERO}}
-    r.moneda = {'S': {'n': 0, 'soles': CERO}, 'D': {'n': 0, 'usd': CERO, 'soles': CERO, 'tcs': []}}
+    por_tipo = {t: {'tipo': t, 'nombre': nombre, 'n': 0, 'rev': 0, 'soles': CERO} for t, nombre in TIPOS}
+    r.condicion = {'CON': {'n': 0, 'rev': 0, 'soles': CERO}, 'CRE': {'n': 0, 'rev': 0, 'soles': CERO}}
+    r.moneda = {'S': {'n': 0, 'rev': 0, 'soles': CERO}, 'D': {'n': 0, 'rev': 0, 'usd': CERO, 'soles': CERO, 'tcs': []}}
     ad, ab = Counter(), Counter()
     tcs = set()
     for f in ok:
@@ -147,6 +160,15 @@ def resumen_control(lote, cfg: ConfigEmpresa, plan=None) -> ResumenControl:
         r.igv += s * abs(m['N'])
         r.otros += s * sum(abs(m[k]) for k in _OTROS)
         r.total += s * p
+    # filas en Revisar: solo se cuentan para la nota "(+N en Revisar)"; no suman en importes ni totales
+    for f in lote.filas:
+        if f.estado != 'revisar' or f.c is None:
+            continue
+        if f.tipo in por_tipo:
+            por_tipo[f.tipo]['rev'] += 1
+        if f.condicion in r.condicion:
+            r.condicion[f.condicion]['rev'] += 1
+        r.moneda['D' if f.moneda == 'D' else 'S']['rev'] += 1
     r.tipos = list(por_tipo.values())
     r.moneda['D']['tcs'] = sorted(tcs)
     orden = lambda cont: sorted(cont.items(), key=lambda x: (-x[1], x[0]))
