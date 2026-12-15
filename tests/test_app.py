@@ -53,6 +53,8 @@ def test_pantalla_con_propuesta_xml_excel_y_nc(app_con_empresa):
     assert any('se completan desde el Excel' in a.value for a in at.info)
     assert any('Resumen de control' in m.value for m in at.markdown)              # recuadro antes de las descargas
     assert any('nota de crédito' in w.value for w in at.warning)                   # alerta en amarillo
+    from motor.resumen import AVISO_SOLO_XML
+    assert not any(AVISO_SOLO_XML in w.value for w in at.warning)                # con Excel de SUNAT: sin aviso
 
 
 def test_recuadro_muestra_revisar_en_gris(app_con_empresa):
@@ -72,3 +74,5 @@ def test_recuadro_muestra_revisar_en_gris(app_con_empresa):
     assert '| Notas\u00a0de\u00a0crédito\u00a0(07) | 0 <span style="color:#808495;white-space:nowrap">(+1 en Revisar)</span> |' in tablas
     assert '| Dólares | 0 <span style="color:#808495;white-space:nowrap">(+1 en Revisar)</span> |' in tablas
     assert '| Boletas\u00a0(03) | 0 | S/\u00a00.00 |' in tablas                           # sin Revisar: nada extra
+    from motor.resumen import AVISO_SOLO_XML
+    assert any(w.value == AVISO_SOLO_XML for w in at.warning)                     # solo XML: aviso en amarillo arriba

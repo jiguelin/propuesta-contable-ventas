@@ -103,3 +103,35 @@ def test_dolares_pasaporte_y_nc_sin_referencia(correr):
     assert nc.estado == 'revisar' and nc.motivo == 'Nota sin documento modificado' and nc.c.importe_total == Decimal('145.00')
     aplicar_ediciones([{'clave': nc.clave, 'Doc. modificado': 'b001-20'}], {f.clave: f for f in lote.filas}, ctx)
     assert (nc.estado, nc.ref_tipo, nc.ref_serie, nc.ref_numero, nc.ref_fecha) == ('ok', '03', 'B001', '20', '2026-09-10')
+
+
+def test_solo_xml_avisa_que_no_se_ven_las_anulaciones(correr):
+    """Caso SOLUCION DENTAL (nov. 2026): la boleta se anuló después de emitida. Su XML sigue diciendo S/ 250;
+    solo el Excel de SUNAT la trae en cero. Sin el Excel la app no puede saberlo, y lo avisa en amarillo."""
+    from motor.resumen import AVISO_SOLO_XML, resumen_control
+    b10 = comprobante('B001-10', tipo='03', cli_doc='75225911', cli_scheme='1', cli_nombre='CLIENTE PRUEBA',
+                      items=(('SERVICIO DENTAL', 211.86, 'ZZ'),))
+    b11 = comprobante('B001-11', tipo='03', cli_doc='43575199', cli_scheme='1', cli_nombre='OTRO CLIENTE',
+                      items=(('SERVICIO DENTAL', 50.85, 'ZZ'),))
+    # solo XML: la boleta anulada sale con su monto y aparece el aviso
+    lote, ctx = correr(ESTUDIO, 'servicios', [('b10.xml', b10), ('b11.xml', b11)])
+    assert lote.solo_xml
+    f10 = next(f for f in lote.filas if f.id == 'B001-10')
+    assert f10.estado != 'anulado' and f10.c.importe_total == Decimal('249.99')
+    assert AVISO_SOLO_XML in resumen_control(lote, ctx.cfg, ctx.plan).alertas
+    # XML + Excel de SUNAT con la boleta en cero: anulada, sin aviso
+    sunat = excel_ventas([('2026-09-10', '03', 'B001', 10, '1', '75225911', 'CLIENTE PRUEBA', 0, 0, 0, None),
+                          ('2026-09-10', '03', 'B001', 11, '1', '43575199', 'OTRO CLIENTE', 50.85, 9.15, 60.0, None)])
+    lote, ctx = correr(ESTUDIO, 'servicios', [('b10.xml', b10), ('b11.xml', b11), ('resultado.xlsx', sunat)])
+    assert not lote.solo_xml
+    f10 = next(f for f in lote.filas if f.id == 'B001-10')
+    assert f10.estado == 'anulado' and 'importes en cero' in f10.motivo
+    r = resumen_control(lote, ctx.cfg, ctx.plan)
+    assert AVISO_SOLO_XML not in r.alertas
+    assert r.estados['anulados'] == 1                                   # la anulada no suma en ningún total
+    assert r.total == sum((f.c.importe_total for f in lote.filas if f.estado == 'ok'), Decimal('0.00'))
+
+
+def test_solo_excel_no_avisa(correr):
+    lote, _ = correr(ESTUDIO, 'servicios', [('ventas.xlsx', excel_ventas(EXCEL))])
+    assert not lote.solo_xml

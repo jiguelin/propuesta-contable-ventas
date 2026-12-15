@@ -27,6 +27,7 @@ from .excel_ventas import importes
 
 TIPOS = (('01', 'Facturas'), ('03', 'Boletas'), ('07', 'Notas de crédito'), ('08', 'Notas de débito'))
 CERO = Decimal('0.00')
+AVISO_SOLO_XML = ('Se subieron solo XML, sin el Excel de SUNAT del mes: la app no puede detectar boletas o facturas anuladas después de emitidas, porque su XML conserva el monto original. Suba también el Excel de SUNAT (el archivo resultado_*.xlsx del descargador) junto con los XML y vuelva a generar la propuesta.')
 _OTROS = ('I', 'K', 'L', 'M', 'O', 'AQ')      # exportación, exonerada, inafecta, ISC, otros tributos, ICBPER
 
 
@@ -190,6 +191,8 @@ def resumen_control(lote, cfg: ConfigEmpresa, plan=None) -> ResumenControl:
     }
 
     e = r.estados
+    if getattr(lote, 'solo_xml', False):
+        r.alertas.append(AVISO_SOLO_XML)
     if e['revisar']:
         r.alertas.append(f"Hay {_n(e['revisar'], 'comprobante', 'comprobantes')} en Revisar: no van al Excel hasta resolverlos.")
     rev = [f for f in lote.filas if f.estado == 'revisar' and f.c is not None]

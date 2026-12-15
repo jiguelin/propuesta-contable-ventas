@@ -25,7 +25,7 @@ from motor.db import url_local
 from motor.edicion import aplicar_ediciones, ref_de
 from motor.filtros import filtrar
 from motor.proceso import aplicar_cambio
-from motor.resumen import ResumenControl, nota_revisar, resumen_control
+from motor.resumen import AVISO_SOLO_XML, ResumenControl, nota_revisar, resumen_control
 from motor.servicio_ventas import Servicio
 
 st.set_page_config(page_title='Propuesta Contable de Ventas', page_icon='🧾', layout='wide')
@@ -553,6 +553,8 @@ with t_ventas:
         st.error(b, icon='⛔')
     for r in lote.resumen:
         st.info(r, icon='📄')
+    if getattr(lote, 'solo_xml', False):
+        st.warning(AVISO_SOLO_XML, icon='⚠️')
     exp = lote.exportables
     m1, m2, m3, m4, m5, m6 = st.columns(6)
     m1.metric('Para importar', len(exp))

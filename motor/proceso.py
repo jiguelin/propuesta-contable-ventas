@@ -29,6 +29,7 @@ class Lote:
     entidades_nuevas: list[dict] = field(default_factory=list)
     bloqueos: list[str] = field(default_factory=list)
     resumen: list[str] = field(default_factory=list)       # qué aportó el XML y qué el Excel
+    solo_xml: bool = False                                 # XML sin el Excel de SUNAT: no se ven las anulaciones
 
     def por_estado(self, *estados: str) -> list[Fila]:
         return [f for f in self.filas if f.estado in estados]
@@ -66,7 +67,8 @@ def cuadre(f: Fila) -> Decimal:
 
 def procesar(ctx: Contexto, periodo: str, lectura: Lectura, ultimo_previo: dict | None = None) -> Lote:
     cfg: ConfigEmpresa = ctx.cfg
-    lote = Lote(cfg.ruc, periodo, no_procesados=list(lectura.no_procesados), resumen=list(lectura.resumen))
+    lote = Lote(cfg.ruc, periodo, no_procesados=list(lectura.no_procesados), resumen=list(lectura.resumen),
+                solo_xml=bool(lectura.comprobantes) and not lectura.con_excel)
 
     # ------------------------------------------------------------ 1. filtros
     validos, vistos = [], {}

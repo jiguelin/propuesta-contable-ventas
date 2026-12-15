@@ -45,6 +45,7 @@ class Lectura:
     bajas: list[Baja] = field(default_factory=list)
     no_procesados: list[tuple[str, str]] = field(default_factory=list)   # (archivo, motivo)
     resumen: list[str] = field(default_factory=list)                     # qué aportó cada fuente
+    con_excel: bool = False                                               # se subió el Excel de SUNAT del mes
 
 
 def _expandir(nombre: str, data: bytes, prof: int = 0):
@@ -192,5 +193,6 @@ def leer_archivos(archivos: list[tuple[str, bytes]]) -> Lectura:
                 out.no_procesados.append((nombre, 'CDR (constancia de SUNAT), no es comprobante'))
             else:
                 out.no_procesados.append((nombre, f'No es comprobante de venta (raíz {raiz})'))
+    out.con_excel = bool(del_excel or anulados_excel)
     combinar(out, del_excel, anulados_excel)
     return out
