@@ -135,3 +135,56 @@ def test_solo_xml_avisa_que_no_se_ven_las_anulaciones(correr):
 def test_solo_excel_no_avisa(correr):
     lote, _ = correr(ESTUDIO, 'servicios', [('ventas.xlsx', excel_ventas(EXCEL))])
     assert not lote.solo_xml
+
+
+# ---------------------------------------------------------------- v0.5.0: filas del Excel en Revisar (dic. 2026)
+def _fila(lote, id_):
+    return next(f for f in lote.filas if f.id == id_)
+
+
+def test_excel_toma_la_cuenta_de_las_ventas_con_xml(correr):
+    """Caso dic. 2026: 12 facturas con XML en 7032101 y 15 solo en el Excel, que quedaban en Revisar por
+    "Confianza baja" sin forma de confirmarlas. Ahora toman la cuenta de las ventas con XML y quedan listas."""
+    xml = [(f'f{n}.xml', comprobante(f'F001-{n}', cli_doc=doc, items=(('SERVICIO DE ASESORIA CONTABLE', 100.0, 'ZZ'),)))
+           for n, doc in ((1, '20100000001'), (2, '20100000002'))]
+    solo_excel = excel_ventas([('2026-09-11', '01', 'F001', 3, '6', '20100000009', 'CLIENTE NUEVO S.A.C.', 200.0, 36.0, 236.0, None),
+                               ('2026-09-11', '01', 'F001', 4, '6', '20100000001', 'CLIENTE NACIONAL UNO S.A.C.', 50.0, 9.0, 59.0, None)])
+    lote, ctx = correr(ESTUDIO, 'servicios', xml + [('resultado.xlsx', solo_excel)])
+    f3, f4 = _fila(lote, 'F001-3'), _fila(lote, 'F001-4')
+    assert (f3.estado, f3.cuenta_base, f3.origen) == ('ok', '7032101', 'lote')
+    assert any('como todas las demás ventas del mes con XML' in a for a in f3.avisos)
+    assert (f4.estado, f4.cuenta_base) == ('ok', '7032101')
+    assert any('como sus otras ventas del mes con XML' in a for a in f4.avisos)
+
+
+def test_aceptar_la_cuenta_propuesta(correr):
+    """Si las ventas con XML usan cuentas distintas no hay de dónde deducirla: la fila sigue en Revisar, pero
+    ahora se puede aceptar la cuenta propuesta (botón) o volver a elegir la misma cuenta en AB."""
+    from motor.proceso import aplicar_cambio
+    xml = [('f1.xml', comprobante('F001-1', cli_doc='20100000001', items=(('SERVICIO DE ASESORIA CONTABLE', 100.0, 'ZZ'),))),
+           ('f2.xml', comprobante('F001-2', cli_doc='20100000002', items=(('SERVICIO DE CAPACITACION', 100.0, 'ZZ'),)))]
+    solo_excel = excel_ventas([('2026-09-11', '01', 'F001', 3, '6', '20100000009', 'CLIENTE NUEVO S.A.C.', 200.0, 36.0, 236.0, None),
+                               ('2026-09-11', '01', 'F001', 4, '6', '20100000008', 'OTRO NUEVO S.A.C.', 50.0, 9.0, 59.0, None)])
+    lote, ctx = correr(ESTUDIO, 'servicios', xml + [('resultado.xlsx', solo_excel)])
+    assert {_fila(lote, 'F001-1').cuenta_base, _fila(lote, 'F001-2').cuenta_base} == {'7032101', '7032103'}
+    f3, f4 = _fila(lote, 'F001-3'), _fila(lote, 'F001-4')
+    assert f3.estado == f4.estado == 'revisar' and f3.motivo.startswith('Confianza baja')
+    propuesta = f3.cuenta_base
+    aplicar_cambio(f3, ctx, aceptar=True)                                 # botón "Aceptar la cuenta propuesta"
+    assert (f3.estado, f3.cuenta_base, f3.base_manual) == ('ok', propuesta, True)
+    aplicar_cambio(f4, ctx, cuenta_base=f4.cuenta_base)                   # elegir de nuevo la misma cuenta en AB
+    assert f4.estado == 'ok'
+    g = _fila(lote, 'F001-1')                                             # una fila ok no cambia al "aceptar"
+    aplicar_cambio(g, ctx, aceptar=True)
+    assert g.estado == 'ok' and not g.base_manual
+
+
+def test_comprobantes_de_otro_mes(correr):
+    arch = [('a.xml', comprobante('F001-1', fecha='2026-09-10')), ('b.xml', comprobante('F001-2', fecha='2026-08-30')),
+            ('c.xml', comprobante('F001-3', fecha='2026-08-31'))]
+    lote, _ = correr(ESTUDIO, 'servicios', arch)
+    assert lote.otros_meses == {'2026-08': 2} and lote.en_periodo == 1
+    lote, _ = correr(ESTUDIO, 'servicios', arch[1:])                     # todo de otro mes: ¿mes equivocado?
+    assert lote.otros_meses == {'2026-08': 2} and lote.en_periodo == 0
+    lote, _ = correr(ESTUDIO, 'servicios', arch[:1])
+    assert lote.otros_meses == {}

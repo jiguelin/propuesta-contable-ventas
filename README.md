@@ -16,7 +16,8 @@ XML / ZIP ─▶ lector UBL (corrige codificación) ─▶ ¿es de la empresa y 
 
 ## Cómo se usa
 
-1. **Empresa** (barra lateral): RUC, razón social y, opcional, el rubro en texto libre ("compra y revende joyas").
+1. **Empresa** (barra lateral): buscarla escribiendo parte del nombre o del RUC, o crearla con RUC, razón social y,
+   opcional, el rubro en texto libre ("compra y revende joyas").
 2. **② Plan y conceptos** (una vez por empresa): subir el plan de cuentas exportado de NewContaSis, revisar
    el mapa de conceptos y **confirmarlo**. Si una cuenta tiene subcuentas (70321 → 7032101 asesoría,
    7032102 diseño web, 7032103 capacitaciones) la app elige la subcuenta por las palabras de los ítems.
@@ -35,7 +36,7 @@ XML / ZIP ─▶ lector UBL (corrige codificación) ─▶ ¿es de la empresa y 
 
 | Tema | Regla |
 |---|---|
-| Periodo | Solo entra lo emitido en el mes elegido; lo demás va a Excluidos. |
+| Periodo | Solo entra lo emitido en el mes elegido; lo demás va a Excluidos, con un aviso en rojo que dice cuántos son y de qué mes (si ninguno es del mes elegido, pregunta si se eligió el mes equivocado). |
 | Solo XML | Si se suben solo XML, sin el Excel de SUNAT, aviso en amarillo: la app no puede saber qué comprobantes se anularon después de emitidos (su XML conserva el monto). Subir siempre XML + Excel de SUNAT. |
 | XML y Excel | Si el descargador no trae todos los XML (p. ej. las boletas), se sube también el Excel de ventas del mes (44 columnas A–AR, datos desde cualquier fila). El XML manda cuando existe (detalle para la glosa, forma de pago); del Excel solo entran los que no tienen XML. Nunca se duplican; si el total difiere, aviso. Filas del Excel con importes en cero → anulados. DNI `00000001` → boleta sin documento; DNI sin nombre → nombre de las entidades o "CLIENTE <DNI>". Facturas del Excel sin condición → la de las facturas con XML del mismo cliente. Comprobantes en dólares del Excel (TC en Q, importes en soles) → se llevan a US$. Notas de crédito sin documento modificado en el Excel → se escribe en la columna "Doc. modificado" (p. ej. B003-7203). Filtro "Fuente" en la revisión. |
 | Empresa | Si el RUC emisor no es la empresa, se excluye (es una compra u otra empresa). |

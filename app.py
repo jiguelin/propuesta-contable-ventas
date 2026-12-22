@@ -20,7 +20,7 @@ import streamlit.components.v1 as components
 
 from motor import __version__
 from motor.clasificador_ventas import ConfigEmpresa, actividad_desde_rubro
-from motor.conceptos import CONCEPTOS, CONCEPTOS_CUENTA_FIJA, opciones_fijas, palabras_clave, validar_mapa
+from motor.conceptos import CONCEPTOS, CONCEPTOS_CUENTA_FIJA, opciones_fijas, palabras_clave, sin_tildes, validar_mapa
 from motor.db import url_local
 from motor.edicion import aplicar_ediciones, ref_de
 from motor.filtros import filtrar
@@ -121,10 +121,23 @@ with st.sidebar:
     st.markdown('### 🏢 Empresa')
     empresas = S.empresas()
     opciones = {f"{e['nombre']} · {e['ruc']}": e['ruc'] for e in empresas}
-    etiquetas = ['➕ Nueva empresa'] + list(opciones)
-    idx = 1 + list(opciones.values()).index(ss.ruc) if ss.ruc in opciones.values() else 0
+    # buscador: con muchas empresas, escribir parte del nombre o del RUC es más rápido que bajar por la lista
+    busca_emp = st.text_input('Buscar empresa', placeholder='🔎 Buscar por nombre o RUC', label_visibility='collapsed',
+                              key='busca_emp', help='Escriba parte del nombre o del RUC y presione Enter')
+    q = sin_tildes(busca_emp.strip().lower())
+    visibles = {k: v for k, v in opciones.items() if q in sin_tildes(k.lower())} if q else opciones
+    if q and not visibles:
+        st.caption(f'Ninguna empresa coincide con "{busca_emp.strip()}". Se muestran todas.')
+        visibles = opciones
+    elif q:
+        st.caption(f'{len(visibles)} de {len(opciones)} empresas')
+    etiquetas = ['➕ Nueva empresa'] + list(visibles)
+    if ss.ruc in visibles.values():
+        idx = 1 + list(visibles.values()).index(ss.ruc)
+    else:
+        idx = 1 if (q and visibles) else 0          # al buscar, se elige la primera coincidencia
     sel = st.selectbox('Empresa', etiquetas, index=idx, label_visibility='collapsed',
-                       help='Escriba para buscar por nombre o RUC')
+                       help='También puede escribir aquí para buscar por nombre o RUC')
     if sel == '➕ Nueva empresa':
         with st.form('nueva'):
             ruc_n = st.text_input('RUC (11 dígitos)', max_chars=11)
@@ -143,8 +156,8 @@ with st.sidebar:
                     ss.ruc, ss.lote = r, None
                     st.rerun()
     else:
-        if opciones[sel] != ss.ruc:
-            ss.ruc, ss.lote = opciones[sel], None
+        if visibles[sel] != ss.ruc:
+            ss.ruc, ss.lote = visibles[sel], None
     if ss.ruc:
         e = S.db.empresa(ss.ruc) or {}
         _, mapa_ok = S.mapa(ss.ruc)
@@ -551,6 +564,25 @@ with t_ventas:
 
     for b in lote.bloqueos:
         st.error(b, icon='⛔')
+    otros = getattr(lote, 'otros_meses', {}) or {}
+    if otros:
+        nombre_mes = lambda p: (f'{MESES[int(p[5:7]) - 1].lower()} {p[:4]}' if len(p) == 7 and p[5:7].isdigit() else p)
+        n_otros = sum(otros.values())
+        detalle = ', '.join(f'{nombre_mes(p)}: {n}' for p, n in sorted(otros.items()))
+        if not getattr(lote, 'en_periodo', 0):
+            if len(otros) > 1:
+                donde = f'son de otros meses ({detalle})'
+            elif n_otros == 1:
+                donde = f'es de {nombre_mes(next(iter(otros)))}'
+            else:
+                donde = f'los {n_otros} son de {nombre_mes(next(iter(otros)))}'
+            st.error(f'Ninguno de los comprobantes subidos es de {nombre_mes(lote.periodo)}, el mes elegido: '
+                     f'{donde}. ¿Eligió el mes equivocado o subió los archivos de otro mes? Corríjalo y vuelva a '
+                     'generar la propuesta.', icon='⛔')
+        else:
+            st.error(f'{"Se subió 1 comprobante" if n_otros == 1 else f"Se subieron {n_otros} comprobantes"} de otro mes ({detalle}). '
+                     f'No entran en la propuesta de {nombre_mes(lote.periodo)}: revise que los archivos sean del mes '
+                     'elegido (están en la pestaña Excluidos).', icon='⛔')
     for r in lote.resumen:
         st.info(r, icon='📄')
     if getattr(lote, 'solo_xml', False):
@@ -653,6 +685,20 @@ with t_ventas:
         st.caption('Estas filas no se exportan hasta corregirlas (cuenta, TC, RUC, cuadre…).')
         sel_r = tabla(vis_rev, key=f'rev_{firma_f}') or []
         sel += sel_r
+        dudosas = [f for f in vis_rev if f.motivo.startswith('Confianza baja') and plan.get(f.cuenta_base)]
+        if dudosas:
+            marcadas = [f for f in sel_r if f in dudosas]
+            objetivo = marcadas or dudosas
+            st.caption('"Confianza baja" = la cuenta propuesta en AB puede ser correcta pero no es segura (por ejemplo, '
+                       'filas del Excel sin detalle de productos). Si es correcta, acéptela; si no, cámbiela en AB.')
+            if st.button(f'✅ Aceptar la cuenta propuesta ({len(objetivo)} '
+                         f'{"marcadas con ✓" if marcadas else ("fila" if len(objetivo) == 1 else "filas")} con confianza baja)',
+                         key=f'aceptar_{firma_f}'):
+                for f in objetivo:
+                    aplicar_cambio(f, ctx, aceptar=True)
+                S.recalcular_anticipos(lote, ctx)
+                ss.ver += 1
+                st.rerun()
 
     # ----- cambios en bloque
     with st.expander('✏️ Cambios en bloque (cuenta de ventas AB o cuenta del total AD)', expanded=False):

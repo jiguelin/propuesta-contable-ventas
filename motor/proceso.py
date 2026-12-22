@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from decimal import Decimal, ROUND_HALF_UP
 
 from .clasificador_ventas import (TIPOS_VENTA, ConfigEmpresa, Contexto, Fila, centro_costos, clasificar, clave,
-                                  cuenta_total, glosa_de, separar)
+                                  concepto_de_cuenta, cuenta_total, glosa_de, separar)
 from .conceptos import CONCEPTOS
 from .correlativos import buscar_huecos, id_normal
 from .lector import Lectura
@@ -30,6 +30,8 @@ class Lote:
     bloqueos: list[str] = field(default_factory=list)
     resumen: list[str] = field(default_factory=list)       # qué aportó el XML y qué el Excel
     solo_xml: bool = False                                 # XML sin el Excel de SUNAT: no se ven las anulaciones
+    otros_meses: dict = field(default_factory=dict)        # {'2026-11': 5}: comprobantes de otro mes (excluidos)
+    en_periodo: int = 0                                    # comprobantes del mes elegido (cualquier estado)
 
     def por_estado(self, *estados: str) -> list[Fila]:
         return [f for f in self.filas if f.estado in estados]
@@ -114,6 +116,12 @@ def procesar(ctx: Contexto, periodo: str, lectura: Lectura, ultimo_previo: dict 
 
     # ------------------------------------------------------------ 3b. condición de las filas que vienen solo del Excel
     _condicion_desde_xml(lote, ctx)
+    _cuenta_desde_xml(lote, ctx)
+    for f in lote.filas:
+        if f.estado == 'excluido' and f.motivo.startswith('Fuera de periodo') and f.c is not None:
+            mes = (f.c.fecha_emision or '')[:7] or '?'
+            lote.otros_meses[mes] = lote.otros_meses.get(mes, 0) + 1
+    lote.en_periodo = len([f for f in lote.filas if f.c is not None and f.estado != 'excluido'])
 
     # ------------------------------------------------------------ 4. bajas (Comunicación de Baja / Resumen diario)
     for b in lectura.bajas:
@@ -197,6 +205,41 @@ def calcular_anticipos(lote: Lote, ctx: Contexto):
             })
 
 
+def _cuenta_desde_xml(lote: Lote, ctx: Contexto):
+    """Las filas que vienen solo del Excel no traen ítems: su cuenta de ventas sale de la actividad, con
+    confianza baja. Si las ventas del mes con XML del mismo cliente (o, si no hay, todas) usan una sola cuenta,
+    se toma esa cuenta: es la mejor pista que hay y deja la fila lista (caso dic. 2026: 12 facturas con XML en
+    7032101 y 15 solo en el Excel que quedaban en Revisar sin forma de confirmarlas)."""
+    def es_venta(f):
+        return (f.c is not None and f.tipo in ('01', '03') and not f.es_anticipo and f.cuenta_base
+                and not (f.concepto or '').startswith(('EXPORT', 'ANTICIPO')))
+    xml = [f for f in lote.filas if es_venta(f) and f.c.origen == 'xml' and f.estado == 'ok']
+    por_cliente: dict[str, set] = {}
+    for f in xml:
+        por_cliente.setdefault(f.cli_doc, set()).add(f.cuenta_base)
+    todas = {f.cuenta_base for f in xml}
+    for f in lote.filas:
+        if not es_venta(f) or f.c.origen != 'excel' or f.origen != 'actividad' or f.estado not in ('ok', 'revisar'):
+            continue
+        cli = por_cliente.get(f.cli_doc, set())
+        if len(cli) == 1:
+            cuenta, conf, mot = next(iter(cli)), 90, 'como sus otras ventas del mes con XML'
+        elif not cli and len(todas) == 1:
+            cuenta, conf, mot = next(iter(todas)), 85, 'como todas las demás ventas del mes con XML'
+        else:
+            continue
+        if not ctx.plan.get(cuenta):
+            continue
+        f.cuenta_base, f.origen, f.confianza = cuenta, 'lote', max(f.confianza, conf)
+        f.explicacion = f'Cuenta {cuenta} {mot}'
+        f.concepto = concepto_de_cuenta(cuenta, ctx) or f.concepto
+        f.glosa = glosa_de(f, ctx.cfg.glosa_detalle)
+        f.centro_costos = centro_costos(f, ctx)
+        f.avisos.append(f'Cuenta {cuenta} {mot} (el Excel no trae el detalle)')
+        if f.estado == 'revisar' and f.motivo.startswith('Confianza baja'):
+            f.estado, f.motivo = 'ok', ''
+
+
 def _condicion_desde_xml(lote: Lote, ctx: Contexto):
     """El Excel no siempre trae contado/crédito. Para las facturas que vienen solo del Excel se usa lo que dicen
     los XML del mismo cliente en el mes; si no hay, lo que dicen todos los XML de facturas del mes (si coinciden)."""
@@ -248,7 +291,12 @@ def _cambiar_referencia(f: Fila, ctx: Contexto, doc_ref: str, original: Fila | N
 
 def aplicar_cambio(f: Fila, ctx: Contexto, **cambios):
     """Edición desde la pantalla: actualiza la fila y recalcula lo que depende de ella."""
-    if 'cuenta_base' in cambios and cambios['cuenta_base'] != f.cuenta_base:
+    if cambios.get('aceptar') and f.estado == 'revisar' and f.motivo.startswith('Confianza baja') and ctx.plan.get(f.cuenta_base):
+        cambios['cuenta_base'] = f.cuenta_base          # aceptar la cuenta propuesta = elegirla a mano
+    if 'cuenta_base' in cambios and (cambios['cuenta_base'] != f.cuenta_base
+                                     or (f.estado == 'revisar' and f.motivo.startswith('Confianza baja'))):
+        # elegir una cuenta (aunque sea la misma que se propuso) la confirma: antes, volver a elegir la
+        # cuenta propuesta no hacía nada y la fila se quedaba en Revisar
         f.cuenta_base, f.base_manual, f.origen = cambios['cuenta_base'], True, 'editado'
         f.confianza = 100
         motivo_base = f.motivo.startswith(('Confianza', 'Sin cuenta de ventas', 'La cuenta')) and not f.motivo.startswith('La cuenta total')

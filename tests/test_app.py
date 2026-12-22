@@ -76,3 +76,59 @@ def test_recuadro_muestra_revisar_en_gris(app_con_empresa):
     assert '| Boletas\u00a0(03) | 0 | S/\u00a00.00 |' in tablas                           # sin Revisar: nada extra
     from motor.resumen import AVISO_SOLO_XML
     assert any(w.value == AVISO_SOLO_XML for w in at.warning)                     # solo XML: aviso en amarillo arriba
+
+
+def test_buscador_de_empresa(app_con_empresa):
+    at, s = app_con_empresa
+    s.crear_empresa('20111111111', 'COMERCIAL ÑAÑEZ S.A.C.', '', 'comercial')
+    s.crear_empresa('20222222222', 'SOLUCIÓN DENTAL PRUEBA S.A.C.', '', 'servicios')
+    at.run()
+    caja = at.sidebar.text_input(key='busca_emp')
+    caja.input('dental').run()                                            # sin tilde, en minúsculas
+    opciones = at.sidebar.selectbox[0].options
+    assert opciones == ['➕ Nueva empresa', 'SOLUCIÓN DENTAL PRUEBA S.A.C. · 20222222222']
+    assert at.session_state['ruc'] == '20222222222'                       # elige la única coincidencia
+    caja.input('2011111').run()                                           # por RUC
+    assert at.session_state['ruc'] == '20111111111'
+    caja.input('xyz').run()                                               # sin coincidencias: se muestran todas
+    assert len(at.sidebar.selectbox[0].options) == 4 and at.session_state['ruc'] == '20111111111'
+    assert not at.exception
+
+
+def test_aviso_rojo_otro_mes(app_con_empresa):
+    from motor import __version__
+    at, s = app_con_empresa
+    arch = [('a.xml', comprobante('F001-1', fecha='2026-09-10')), ('b.xml', comprobante('F001-2', fecha='2026-08-30'))]
+    lote, ctx = s.procesar(ESTUDIO, '2026-09', arch, usar_ia=False)
+    lote.version = __version__
+    at.session_state['lote'], at.session_state['ctx'] = lote, ctx
+    at.run()
+    assert not at.exception
+    assert any('Se subió 1 comprobante de otro mes (agosto 2026: 1)' in e.value for e in at.error)
+    lote, ctx = s.procesar(ESTUDIO, '2026-09', arch[1:], usar_ia=False)
+    lote.version = __version__
+    at.session_state['lote'], at.session_state['ctx'] = lote, ctx
+    at.run()
+    assert any('Ninguno de los comprobantes subidos es de setiembre 2026, el mes elegido: es de agosto 2026' in e.value
+               for e in at.error)
+
+
+def test_boton_aceptar_cuenta_propuesta(app_con_empresa):
+    """Filas del Excel con "Confianza baja" (ventas con XML en cuentas distintas): el botón las pasa a la propuesta."""
+    from motor import __version__
+    from test_excel_entrada import excel_ventas
+    at, s = app_con_empresa
+    arch = [('f1.xml', comprobante('F001-1', cli_doc='20100000001', items=(('SERVICIO DE ASESORIA CONTABLE', 100.0, 'ZZ'),))),
+            ('f2.xml', comprobante('F001-2', cli_doc='20100000002', items=(('SERVICIO DE CAPACITACION', 100.0, 'ZZ'),))),
+            ('r.xlsx', excel_ventas([('2026-09-11', '01', 'F001', 3, '6', '20100000009', 'CLIENTE NUEVO S.A.C.', 200.0, 36.0, 236.0, None)]))]
+    lote, ctx = s.procesar(ESTUDIO, '2026-09', arch, usar_ia=False)
+    assert next(f for f in lote.filas if f.id == 'F001-3').estado == 'revisar'
+    lote.version = __version__
+    at.session_state['lote'], at.session_state['ctx'] = lote, ctx
+    at.run()
+    boton = next(b for b in at.button if b.label.startswith('✅ Aceptar la cuenta propuesta'))
+    assert '(1 fila con confianza baja)' in boton.label
+    boton.click().run()
+    assert not at.exception
+    f3 = next(f for f in at.session_state['lote'].filas if f.id == 'F001-3')
+    assert f3.estado == 'ok' and f3.base_manual
