@@ -126,8 +126,8 @@ def test_boton_aceptar_cuenta_propuesta(app_con_empresa):
     lote.version = __version__
     at.session_state['lote'], at.session_state['ctx'] = lote, ctx
     at.run()
-    boton = next(b for b in at.button if b.label.startswith('✅ Aceptar la cuenta propuesta'))
-    assert '(1 fila con confianza baja)' in boton.label
+    boton = next(b for b in at.button if b.label.startswith('✅ Marcar como revisada'))
+    assert boton.label == '✅ Marcar como revisada la fila con confianza baja'
     boton.click().run()
     assert not at.exception
     f3 = next(f for f in at.session_state['lote'].filas if f.id == 'F001-3')

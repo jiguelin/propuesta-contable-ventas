@@ -188,3 +188,21 @@ def test_comprobantes_de_otro_mes(correr):
     assert lote.otros_meses == {'2026-08': 2} and lote.en_periodo == 0
     lote, _ = correr(ESTUDIO, 'servicios', arch[:1])
     assert lote.otros_meses == {}
+
+
+def test_casilla_revisado(correr):
+    """v0.5.1: en la pestaña Revisar, la casilla "✅ Revisado" aprueba la fila con la cuenta de AB; si la fila
+    no se puede aprobar (falta un dato), queda en Revisar y se informa por qué."""
+    from motor.edicion import aplicar_ediciones
+    xml = [('f1.xml', comprobante('F001-1', cli_doc='20100000001', items=(('SERVICIO DE ASESORIA CONTABLE', 100.0, 'ZZ'),))),
+           ('f2.xml', comprobante('F001-2', cli_doc='20100000002', items=(('SERVICIO DE CAPACITACION', 100.0, 'ZZ'),))),
+           ('nc.xml', comprobante('FC01-1', fecha='2026-09-12', tipo='07', items=(('SERVICIO', 10.0, 'ZZ'),)))]
+    solo_excel = excel_ventas([('2026-09-11', '01', 'F001', 3, '6', '20100000009', 'CLIENTE NUEVO S.A.C.', 200.0, 36.0, 236.0, None)])
+    lote, ctx = correr(ESTUDIO, 'servicios', xml + [('resultado.xlsx', solo_excel)])
+    f3, nc = _fila(lote, 'F001-3'), _fila(lote, 'FC01-1')
+    assert f3.estado == 'revisar' and nc.estado == 'revisar' and nc.motivo == 'Nota sin documento modificado'
+    no_aprobadas = []
+    cambio, _ = aplicar_ediciones([{'clave': f3.clave, '✅ Revisado': True}, {'clave': nc.clave, '✅ Revisado': True}],
+                                  {f.clave: f for f in lote.filas}, ctx, no_aprobadas)
+    assert cambio and f3.estado == 'ok' and f3.semaforo == '🟢'
+    assert nc.estado == 'revisar' and no_aprobadas == [nc]

@@ -289,9 +289,16 @@ def _cambiar_referencia(f: Fila, ctx: Contexto, doc_ref: str, original: Fila | N
         f.estado, f.motivo = 'ok', ''
 
 
+def se_puede_aprobar(f: Fila, ctx: Contexto) -> bool:
+    """Filas en Revisar que se aprueban con un clic ("✅ Revisado"): solo las de confianza baja, cuya cuenta
+    propuesta existe en el plan. Las demás (RUC inválido, NC sin referencia, cuenta inexistente, no cuadra…)
+    necesitan corregir un dato antes de exportarse."""
+    return f.estado == 'revisar' and f.motivo.startswith('Confianza baja') and bool(ctx.plan.get(f.cuenta_base))
+
+
 def aplicar_cambio(f: Fila, ctx: Contexto, **cambios):
     """Edición desde la pantalla: actualiza la fila y recalcula lo que depende de ella."""
-    if cambios.get('aceptar') and f.estado == 'revisar' and f.motivo.startswith('Confianza baja') and ctx.plan.get(f.cuenta_base):
+    if cambios.get('aceptar') and se_puede_aprobar(f, ctx):
         cambios['cuenta_base'] = f.cuenta_base          # aceptar la cuenta propuesta = elegirla a mano
     if 'cuenta_base' in cambios and (cambios['cuenta_base'] != f.cuenta_base
                                      or (f.estado == 'revisar' and f.motivo.startswith('Confianza baja'))):

@@ -24,7 +24,7 @@ from motor.conceptos import CONCEPTOS, CONCEPTOS_CUENTA_FIJA, opciones_fijas, pa
 from motor.db import url_local
 from motor.edicion import aplicar_ediciones, ref_de
 from motor.filtros import filtrar
-from motor.proceso import aplicar_cambio
+from motor.proceso import aplicar_cambio, se_puede_aprobar
 from motor.resumen import AVISO_SOLO_XML, ResumenControl, nota_revisar, resumen_control
 from motor.servicio_ventas import Servicio
 
@@ -605,13 +605,13 @@ with t_ventas:
         cu = plan.get(c)
         return f'{c} · {cu.descripcion[:35]}' if cu else str(c)
 
-    def tabla(filas, editable=True, key=''):
+    def tabla(filas, editable=True, key='', revisar=False):
         if not filas:
             st.caption('Sin filas.')
             return
         hay_notas = any(f.tipo in ('07', '08') for f in filas)
         df = pd.DataFrame([{
-            'clave': f.clave, '✓': False, '': f.semaforo, 'Estado': ESTADOS[f.estado], 'Fecha': f.fecha, 'Tipo': f.tipo,
+            'clave': f.clave, **({'✅ Revisado': False} if revisar else {}), '✓': False, '': f.semaforo, 'Estado': ESTADOS[f.estado], 'Fecha': f.fecha, 'Tipo': f.tipo,
             'Serie-Número': f.id, 'Fuente': ('Excel' if f.c is not None and f.c.origen == 'excel' else ('XML' if f.c is not None else '')),
             'Cliente': f'{f.cli_doc} {f.cli_nombre}'.strip(), 'Mon': f.moneda,
             'Total': float(f.c.importe_total) if f.c is not None else 0.0, 'TC': f.tc,
@@ -623,6 +623,9 @@ with t_ventas:
         cfgcols = {
             'clave': None,
             '✓': st.column_config.CheckboxColumn('✓', help='Seleccionar para cambios en bloque', width='small'),
+            '✅ Revisado': st.column_config.CheckboxColumn('✅ Revisado', width=110,
+                                                         help='Marque para aprobar la fila con la cuenta que muestra AB: '
+                                                              'pasa a Propuesta en verde'),
             'Total': st.column_config.NumberColumn(format='%.2f'),
             'TC': st.column_config.NumberColumn(format='%.3f'),
             'Cond': st.column_config.SelectboxColumn(options=['CON', 'CRE'], width='small'),
@@ -639,10 +642,14 @@ with t_ventas:
             'CC': (st.column_config.TextColumn('CC', max_chars=9, help='Centro de costos (columna Z)')
                    if ctx.cfg.usar_centro_costos else None),
         }
-        bloqueadas = [c for c in df.columns if c not in ('✓', 'Cond', 'AB cuenta', 'AD cuenta', 'Anticipo', 'CC', 'Glosa', 'Doc. modificado')]
+        bloqueadas = [c for c in df.columns if c not in ('✅ Revisado', '✓', 'Cond', 'AB cuenta', 'AD cuenta', 'Anticipo', 'CC',
+                                                          'Glosa', 'Doc. modificado')]
         ed = st.data_editor(df, hide_index=True, use_container_width=True, column_config=cfgcols,
                             disabled=bloqueadas if editable else True, key=f'ed_{key}_{ss.ver}', height=min(38 * len(df) + 40, 560))
-        cambio, sel = aplicar_ediciones(ed.to_dict('records'), {f.clave: f for f in lote.filas}, ctx)
+        no_aprobadas = []
+        cambio, sel = aplicar_ediciones(ed.to_dict('records'), {f.clave: f for f in lote.filas}, ctx, no_aprobadas)
+        for f in no_aprobadas:
+            st.warning(f'{f.id} no se puede marcar como revisada todavía: {f.motivo}. Corrija ese dato primero.', icon='⚠️')
         if cambio:
             S.recalcular_anticipos(lote, ctx)
             ss.ver += 1
@@ -674,31 +681,41 @@ with t_ventas:
         st.caption(f'Filtrado: {len(vis_ok) + len(vis_rev)} comprobantes · S/ {total_f:,.2f}' +
                    (f' · US$ {total_d:,.2f}' if total_d else ''))
 
-    tabs = st.tabs([f'Propuesta ({len(vis_ok)}{"/" + str(len(lote.por_estado("ok"))) if hay_filtro else ""})',
-                    f'Revisar ({len(vis_rev)}{"/" + str(len(lote.por_estado("revisar"))) if hay_filtro else ""})',
-                    f'Anulados y faltantes ({len(lote.por_estado("anulado", "hueco_anulado", "faltante"))})',
-                    f'Anticipos ({len(lote.anticipos)})', f'Excluidos ({len(lote.por_estado("excluido")) + len(lote.no_procesados)})',
-                    f'Clientes del exterior nuevos ({len(lote.entidades_nuevas)})'])
+    etiquetas = [f'Propuesta ({len(vis_ok)}{"/" + str(len(lote.por_estado("ok"))) if hay_filtro else ""})',
+                 f'Revisar ({len(vis_rev)}{"/" + str(len(lote.por_estado("revisar"))) if hay_filtro else ""})',
+                 f'Anulados y faltantes ({len(lote.por_estado("anulado", "hueco_anulado", "faltante"))})',
+                 f'Anticipos ({len(lote.anticipos)})', f'Excluidos ({len(lote.por_estado("excluido")) + len(lote.no_procesados)})',
+                 f'Clientes del exterior nuevos ({len(lote.entidades_nuevas)})']
+    # Las etiquetas llevan contadores que cambian al aprobar o corregir filas; se recuerda la pestaña por su nombre
+    # para no volver a "Propuesta" cada vez que se marca una casilla en "Revisar".
+    por_nombre = {e.split(' (')[0]: e for e in etiquetas}
+
+    def _recordar_pestana():
+        ss.pestana = (ss.get('pestanas') or '').split(' (')[0]
+
+    try:
+        tabs = st.tabs(etiquetas, key='pestanas', default=por_nombre.get(ss.get('pestana')), on_change=_recordar_pestana)
+    except TypeError:  # Streamlit sin pestañas con estado
+        tabs = st.tabs(etiquetas)
     with tabs[0]:
         sel = tabla(vis_ok, key=f'ok_{firma_f}') or []
     with tabs[1]:
         st.caption('Estas filas no se exportan hasta corregirlas (cuenta, TC, RUC, cuadre…).')
-        sel_r = tabla(vis_rev, key=f'rev_{firma_f}') or []
-        sel += sel_r
-        dudosas = [f for f in vis_rev if f.motivo.startswith('Confianza baja') and plan.get(f.cuenta_base)]
+        dudosas = [f for f in vis_rev if se_puede_aprobar(f, ctx)]
         if dudosas:
-            marcadas = [f for f in sel_r if f in dudosas]
-            objetivo = marcadas or dudosas
-            st.caption('"Confianza baja" = la cuenta propuesta en AB puede ser correcta pero no es segura (por ejemplo, '
-                       'filas del Excel sin detalle de productos). Si es correcta, acéptela; si no, cámbiela en AB.')
-            if st.button(f'✅ Aceptar la cuenta propuesta ({len(objetivo)} '
-                         f'{"marcadas con ✓" if marcadas else ("fila" if len(objetivo) == 1 else "filas")} con confianza baja)',
-                         key=f'aceptar_{firma_f}'):
-                for f in objetivo:
+            st.info('Para aprobar una fila con la cuenta que muestra **AB**, marque su casilla **✅ Revisado**: pasa a '
+                    'Propuesta en verde. Si la cuenta no es la correcta, cámbiela primero en AB (eso también la aprueba).',
+                    icon='👆')
+            if st.button('✅ Marcar como revisada la fila con confianza baja' if len(dudosas) == 1 else
+                         f'✅ Marcar como revisadas las {len(dudosas)} filas con confianza baja', key=f'aceptar_{firma_f}',
+                         type='primary'):
+                for f in dudosas:
                     aplicar_cambio(f, ctx, aceptar=True)
                 S.recalcular_anticipos(lote, ctx)
                 ss.ver += 1
                 st.rerun()
+        sel_r = tabla(vis_rev, key=f'rev_{firma_f}', revisar=True) or []
+        sel += sel_r
 
     # ----- cambios en bloque
     with st.expander('✏️ Cambios en bloque (cuenta de ventas AB o cuenta del total AD)', expanded=False):

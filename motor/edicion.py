@@ -7,7 +7,7 @@ Separado de app.py para poder probarlo sin Streamlit.
 from __future__ import annotations
 
 from .clasificador_ventas import Fila
-from .proceso import aplicar_cambio
+from .proceso import aplicar_cambio, se_puede_aprobar
 
 
 def texto(v) -> str:
@@ -29,9 +29,11 @@ def ref_de(f: Fila) -> str:
     return f'{f.ref_serie}-{f.ref_numero}' if f.ref_serie and f.ref_numero else ''
 
 
-def aplicar_ediciones(registros: list[dict], por_clave: dict[str, Fila], ctx) -> tuple[bool, list[Fila]]:
-    """registros = filas del editor como dict (clave, ✓, Cond, AB cuenta, AD cuenta, Anticipo, Glosa).
-    Devuelve (hubo_cambios, filas_seleccionadas)."""
+def aplicar_ediciones(registros: list[dict], por_clave: dict[str, Fila], ctx,
+                      no_aprobadas: list | None = None) -> tuple[bool, list[Fila]]:
+    """registros = filas del editor como dict (clave, ✓, Revisado, Cond, AB cuenta, AD cuenta, Anticipo, Glosa).
+    Devuelve (hubo_cambios, filas_seleccionadas). Las filas marcadas "✅ Revisado" que no se pueden aprobar
+    se agregan a `no_aprobadas` para avisar por qué."""
     cambio, sel = False, []
     for r in registros:
         f = por_clave.get(r.get('clave'))
@@ -40,6 +42,11 @@ def aplicar_ediciones(registros: list[dict], por_clave: dict[str, Fila], ctx) ->
         if marca(r.get('✓')):
             sel.append(f)
         cambios = {}
+        if marca(r.get('✅ Revisado')) and f.estado == 'revisar':
+            if se_puede_aprobar(f, ctx):
+                cambios['aceptar'] = True
+            elif no_aprobadas is not None:
+                no_aprobadas.append(f)
         cond = texto(r.get('Cond'))
         if cond in ('CON', 'CRE') and cond != f.condicion:
             cambios['condicion'] = cond
